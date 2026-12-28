@@ -79,8 +79,8 @@ stat(){const [o,t,p]=prog(CARDS),tot=CARDS.reduce((a,c)=>a+qty(c.id),0),ln=(n,l)
  return `<h1>Statistiques</h1><div class="big"><div><b>${p} %</b>de la collection</div><div><b>${o} / ${t}</b>cartes différentes</div><div><b>${tot}</b>exemplaires</div><div><b>${tot-o}</b>doubles</div></div>
  <h2>Par saison</h2>${SEAS.map(s=>ln('Saison '+s,CARDS.filter(c=>c.sea===s))).join('')}<h2>Par rareté</h2>${RAR.map(r=>ln(r,CARDS.filter(c=>c.rar===r))).join('')}<h2>Par classe</h2>${CLS.map(r=>ln(r,CARDS.filter(c=>c.cls.includes(r)))).join('')}`},
 set(){return `<h1>Réglages</h1>
- <div class="box"><h2>Importer mes images</h2><p>Choisis une saison, puis tous tes fichiers d’un coup. Ils sont associés par nom ou par numéro, par exemple <b>12_nom-de-la-carte.jpg</b>.</p>
- <div class="row"><select id="bsea" aria-label="Saison des images">${SEAS.map(s=>`<option value="${s}">Saison ${s}</option>`).join('')}</select><span class="file btn pri">Choisir les images<input id="bulk" type="file" accept="image/*" multiple aria-label="Choisir les images"></span></div>
+ <div class="box"><h2>Importer mes images</h2><p>Choisis tous tes fichiers d’un coup, toutes saisons confondues ou une seule. Ils sont associés par nom ou par numéro, par exemple <b>12_nom-de-la-carte.jpg</b>.</p>
+ <div class="row"><select id="bsea" aria-label="Saison des images"><option value="">Toutes les saisons</option>${SEAS.map(s=>`<option value="${s}">Saison ${s}</option>`).join('')}</select><span class="file btn pri">Choisir les images<input id="bulk" type="file" accept="image/*" multiple aria-label="Choisir les images"></span></div>
  <p class="mut">${photos.size} image${photos.size>1?'s':''} enregistrée${photos.size>1?'s':''} sur cet appareil.</p><div id="bres"></div></div>
  <div class="box"><h2>Sauvegarde et transfert</h2><p>Exporte ici, puis importe le fichier sur ton autre appareil. L’import <b>remplace</b> la collection de l’appareil.</p>
  <div class="row"><button class="btn pri" data-a="exp">Exporter</button><label class="row"><input type="checkbox" id="eph" checked> Avec les images</label><span class="file btn">Importer<input id="imp" type="file" accept=".json,application/json" aria-label="Importer une sauvegarde"></span></div>
@@ -114,15 +114,21 @@ function detail(id){cur=id;const c=BY[id],r=S.cards[id]||{lots:[]},f=x=>x??'–'
 /* --- images --- */
 async function shrink(file){const url=URL.createObjectURL(file);try{const i=new Image;i.src=url;await i.decode();const k=Math.min(1,640/i.naturalWidth),c=document.createElement('canvas');c.width=Math.round(i.naturalWidth*k);c.height=Math.round(i.naturalHeight*k);c.getContext('2d').drawImage(i,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.84)}finally{URL.revokeObjectURL(url)}}
 async function setPhoto(id,file){await put('photos',id,await shrink(file));photos.add(id)}
-function match(fn,sea){const s=norm(fn.replace(/\.[^.]+$/,'')),num=(s.match(/^(?:n |no )?0*(\d+)\b/)||[])[1],nm=s.replace(/^(?:n |no )?\d+ ?/,''),l=CARDS.filter(c=>c.sea===sea);
- const one=a=>a.length===1?a[0]:null,byName=l.filter(c=>norm(c.name)===nm||norm(c.name)===s);
- return one(byName)||one(byName.filter(c=>c.num===num))||(byName.length?null:num&&!nm?one(l.filter(c=>c.num===num)):null)||(nm.length>3?one(l.filter(c=>c.num===num&&(norm(c.name).includes(nm)||nm.includes(norm(c.name))))):null)}
+const mnorm=s=>norm(String(s).replace(/œ/gi,'oe').replace(/æ/gi,'ae'));
+function dist(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const q=[i];for(let j=1;j<=b.length;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=q}return p[b.length]}
+// sea vide = toutes les saisons. Du plus sûr au plus souple ; un doute reste à trancher à la main.
+function match(fn,sea){const s=mnorm(fn.replace(/\.[^.]+$/,'')),num=(s.match(/^(?:n |no )?0*(\d+)\b/)||[])[1],nm=s.replace(/^(?:n |no )?\d+ ?/,''),l=CARDS.filter(c=>sea===''||c.sea===sea);
+ const one=a=>a.length===1?a[0]:null,same=l.filter(c=>num&&c.num===num);
+ if(!nm)return one(same);
+ const exact=same.filter(c=>mnorm(c.name)===nm);if(exact.length)return one(exact);
+ const near=same.filter(c=>{const x=mnorm(c.name);return dist(x,nm)<=Math.max(1,Math.floor(nm.length*.2))||nm.length>4&&x.length>4&&(x.includes(nm)||nm.includes(x))});if(near.length)return one(near);
+ return one(l.filter(c=>mnorm(c.name)===nm||mnorm(c.name)===s))}
 let left=[];
 async function bulk(files,sea){let ok=0;left=[];const used=new Set,box=$('#bres');
  for(const [i,f] of files.entries()){box.textContent=`Import ${i+1} sur ${files.length}…`;const c=match(f.name,sea);
   if(!c||used.has(c.id)){left.push({f,sea});continue}
   try{await setPhoto(c.id,f);used.add(c.id);ok++}catch{left.push({f,sea,bad:true})}}
- box.innerHTML=`<p role="status"><b>${ok} image${ok>1?'s':''} associée${ok>1?'s':''}.</b> ${left.length?left.length+' à vérifier :':''}</p>`+left.map((x,i)=>`<div class="li"><span>${esc(x.f.name)}</span>${x.bad?'<span class="dan">Image illisible ou espace insuffisant</span>':`<select data-left="${i}" aria-label="Carte pour ${esc(x.f.name)}"><option value="">Choisir la carte</option>${CARDS.filter(c=>c.sea===sea).map(c=>`<option value="${esc(c.id)}">${esc((c.num||'–')+' '+c.name)}</option>`).join('')}</select>`}</div>`).join('')}
+ box.innerHTML=`<p role="status"><b>${ok} image${ok>1?'s':''} associée${ok>1?'s':''}.</b> ${left.length?left.length+' à vérifier :':''}</p>`+left.map((x,i)=>`<div class="li"><span>${esc(x.f.name)}</span>${x.bad?'<span class="dan">Image illisible ou espace insuffisant</span>':`<select data-left="${i}" aria-label="Carte pour ${esc(x.f.name)}"><option value="">Choisir la carte</option>${CARDS.filter(c=>sea===''||c.sea===sea).map(c=>`<option value="${esc(c.id)}">${esc('S'+c.sea+' · '+(c.num||'–')+' '+c.name)}</option>`).join('')}</select>`}</div>`).join('')}
 
 /* --- sauvegarde --- */
 async function exportAll(){const o={app:'ecrin',v:1,state:{...S,saved:Date.now()}};if($('#eph').checked){o.photos={};for(const id of photos)o.photos[id]=await get('photos',id)}
@@ -158,7 +164,7 @@ document.addEventListener('change',async e=>{const t=e.target;
  if(['rar','cls','own'].includes(t.id)){ui[t.id]=t.value;results()}else if(t.id==='cmd'){ui.cmd=t.checked;results()}
  else if(t.dataset.l){const l=rec(cur).lots[+t.closest('.lot').dataset.i];l[t.dataset.l]=t.dataset.l==='q'?Math.max(1,Math.min(999,Math.floor(+t.value)||1)):t.value;save();if(t.dataset.l==='q')detail(cur)}
  else if(t.id==='ph'&&t.files[0]){try{await setPhoto(cur,t.files[0]);detail(cur)}catch{toast('Image illisible ou espace insuffisant')}}
- else if(t.id==='bulk'&&t.files.length){const f=[...t.files];t.value='';bulk(f,+$('#bsea').value)}
+ else if(t.id==='bulk'&&t.files.length){const f=[...t.files];t.value='';bulk(f,$('#bsea').value===''?'':+$('#bsea').value)}
  else if(t.id==='imp'&&t.files[0]){const f=t.files[0];t.value='';importAll(f)}
  else if(t.dataset.left&&t.value){const x=left[+t.dataset.left],id=t.value;if(photos.has(id)&&!confirm('Cette carte a déjà une image. La remplacer ?')){t.value='';return}try{await setPhoto(id,x.f);t.closest('.li').innerHTML=`<span>${esc(x.f.name)}</span><span>Associée à ${esc(BY[id].name)}</span>`}catch{toast('Image illisible ou espace insuffisant')}}});
 $('#dlg').addEventListener('close',()=>refresh(cur));
